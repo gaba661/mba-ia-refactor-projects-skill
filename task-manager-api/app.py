@@ -1,34 +1,40 @@
+import logging
+import secrets
+
 from flask import Flask
 from flask_cors import CORS
+
+from config import Config
 from database import db
-from routes.task_routes import task_bp
-from routes.user_routes import user_bp
-from routes.report_routes import report_bp
-import os, sys, json, datetime
+from middlewares.error_handler import register_error_handlers
+from routes import register_routes
 
-app = Flask(__name__)
+logger = logging.getLogger(__name__)
 
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///tasks.db'
-app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['SECRET_KEY'] = 'super-secret-key-123'
 
-CORS(app)
-db.init_app(app)
+def create_app(config=Config):
+    """Composition root: configura, conecta e registra rotas e handlers."""
+    if not logging.getLogger().handlers:
+        logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
 
-app.register_blueprint(task_bp)
-app.register_blueprint(user_bp)
-app.register_blueprint(report_bp)
+    app = Flask(__name__)
+    app.config.from_object(config)
+    if not app.config.get('SECRET_KEY'):
+        app.config['SECRET_KEY'] = secrets.token_hex(32)
+        logger.warning('SECRET_KEY não definida; usando chave aleatória nesta execução')
 
-@app.route('/health')
-def health():
-    return {'status': 'ok', 'timestamp': str(datetime.datetime.now())}
+    CORS(app, origins=app.config['CORS_ORIGINS'])
+    db.init_app(app)
+    register_routes(app)
+    register_error_handlers(app)
 
-@app.route('/')
-def index():
-    return {'message': 'Task Manager API', 'version': '1.0'}
+    import models  # noqa: F401  (registra as tabelas antes do create_all)
+    with app.app_context():
+        db.create_all()
+    return app
 
-with app.app_context():
-    db.create_all()
+
+app = create_app()
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(host=app.config['HOST'], port=app.config['PORT'], debug=app.config['DEBUG'])
