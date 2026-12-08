@@ -1,29 +1,18 @@
-"""Configuração da aplicação lida de variáveis de ambiente."""
-import logging
+"""Configuração da aplicação, lida de variáveis de ambiente."""
 import os
 import secrets
-
-logger = logging.getLogger(__name__)
-
-
-def _env_bool(nome, padrao="0"):
-    return os.environ.get(nome, padrao).strip().lower() in ("1", "true", "yes", "on")
 
 
 class Config:
     SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-    DEBUG = _env_bool("FLASK_DEBUG")
+    SECRET_KEY_GERADA = not os.environ.get("SECRET_KEY")
+    DEBUG = os.environ.get("FLASK_DEBUG", "0") == "1"
     HOST = os.environ.get("HOST", "0.0.0.0")
     PORT = int(os.environ.get("PORT", "5000"))
     DB_PATH = os.environ.get("DB_PATH", "loja.db")
-    # Sem ADMIN_TOKEN as rotas /admin/* ficam desabilitadas (403).
-    ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN") or None
+    TOKEN_TTL_SECONDS = int(os.environ.get("TOKEN_TTL_SECONDS", "3600"))
     CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*")
-    AMBIENTE = os.environ.get("APP_ENV", "producao")
-
-
-def avisar_config_ausente():
-    if "SECRET_KEY" not in os.environ:
-        logger.warning("SECRET_KEY não definida; usando chave aleatória nesta execução")
-    if not Config.ADMIN_TOKEN:
-        logger.info("ADMIN_TOKEN não definido; rotas /admin/* desabilitadas")
+    AMBIENTE = os.environ.get("AMBIENTE", "producao")
+    # Senhas dos usuários de exemplo criados no primeiro boot (sem valor fixo no código).
+    SEED_ADMIN_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD")
+    SEED_CLIENT_PASSWORD = os.environ.get("SEED_CLIENT_PASSWORD")

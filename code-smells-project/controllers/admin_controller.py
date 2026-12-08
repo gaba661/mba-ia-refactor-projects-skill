@@ -1,31 +1,29 @@
-"""Rotas administrativas (protegidas por ADMIN_TOKEN em routes/admin_routes.py)."""
+"""Rotas administrativas (exigem papel admin)."""
 import logging
 import sqlite3
 
-from flask import current_app, jsonify, request
+from flask import jsonify, request
 
-from database import get_db
-from models import admin as admin_model
+from database import get_db, get_readonly_db, limpar_dados
 from utils.errors import ValidationError
+from utils.validators import validar_query_admin
 
 logger = logging.getLogger(__name__)
 
 
 def reset_database():
-    admin_model.resetar(get_db())
-    logger.warning("BANCO DE DADOS RESETADO via /admin/reset-db")
+    limpar_dados(get_db())
+    logger.warning("Banco de dados resetado")
     return jsonify({"mensagem": "Banco de dados resetado", "sucesso": True}), 200
 
 
 def executar_query():
-    dados = request.get_json(silent=True)
-    query = dados.get("sql", "") if isinstance(dados, dict) else ""
-    if not query or not isinstance(query, str):
-        raise ValidationError("Query não informada")
-    if not query.strip().upper().startswith("SELECT"):
-        raise ValidationError("Apenas consultas SELECT são permitidas")
+    query = validar_query_admin(request.get_json(silent=True))
+    conn = get_readonly_db()
     try:
-        resultado = admin_model.consultar_somente_leitura(current_app.config["DB_PATH"], query)
+        linhas = conn.execute(query).fetchall()
     except sqlite3.Error:
-        raise ValidationError("Query inválida")
-    return jsonify({"dados": resultado, "sucesso": True}), 200
+        raise ValidationError("Query inválida (apenas uma consulta SELECT, somente leitura)")
+    finally:
+        conn.close()
+    return jsonify({"dados": [dict(linha) for linha in linhas], "sucesso": True}), 200

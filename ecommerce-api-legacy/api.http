@@ -24,8 +24,20 @@ Content-Type: application/json
   "card": "5111222233334444"
 }
 
-### Relatório financeiro administrativo
-GET {{baseUrl}}/api/admin/financial-report
+### Login (o e-mail precisa estar em ADMIN_EMAILS para acessar as rotas de admin)
+# @name login
+POST {{baseUrl}}/api/login
+Content-Type: application/json
 
-### Deletar usuário
+{
+  "eml": "leonan@fullcycle.com.br",
+  "pwd": "123"
+}
+
+### Relatório financeiro administrativo (admin)
+GET {{baseUrl}}/api/admin/financial-report
+Authorization: Bearer {{login.response.body.token}}
+
+### Deletar usuário (admin)
 DELETE {{baseUrl}}/api/users/1
+Authorization: Bearer {{login.response.body.token}}

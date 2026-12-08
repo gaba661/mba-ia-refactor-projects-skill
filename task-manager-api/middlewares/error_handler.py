@@ -1,4 +1,4 @@
-"""Tratamento central de erros: erros de domínio e falhas inesperadas viram JSON."""
+"""Tratamento central de erros: respostas JSON no formato {'error': ...}, sem detalhes internos."""
 import logging
 
 from flask import jsonify
@@ -9,8 +9,6 @@ from utils.errors import AppError
 
 logger = logging.getLogger(__name__)
 
-INTERNAL_ERROR = 'Erro interno'
-
 
 def register_error_handlers(app):
     @app.errorhandler(AppError)
@@ -18,10 +16,14 @@ def register_error_handlers(app):
         db.session.rollback()
         return jsonify({'error': error.message}), error.status
 
+    @app.errorhandler(HTTPException)
+    def handle_http_error(error):
+        if error.code is None or error.code < 400:  # redirecionamentos do roteamento seguem intactos
+            return error
+        return jsonify({'error': error.description}), error.code
+
     @app.errorhandler(Exception)
-    def handle_unexpected(error):
-        if isinstance(error, HTTPException):
-            return error  # 404/405/415 do Flask mantêm o comportamento original
+    def handle_unexpected_error(error):
         db.session.rollback()
         logger.exception('Erro não tratado')
-        return jsonify({'error': INTERNAL_ERROR}), 500
+        return jsonify({'error': 'Erro interno'}), 500

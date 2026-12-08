@@ -53,3 +53,4 @@ The callback API of `sqlite3` is **not** deprecated; wrapping it in promises is 
 - Response ordering that depended on callback completion order is not a contract; sort deterministically and say so.
 - Mutating exported primitives (`module.exports = { total }` then `total += x`) never updates importers — remove such state or move it to a model.
 - Use `crypto.scryptSync`/`randomBytes` (built-in) for password hashing: no new dependency.
+- Signed auth tokens (T-13) with `crypto.createHmac('sha256', key)` + `crypto.timingSafeEqual` (built-in); `jsonwebtoken` only if it is already a dependency. Guards are route-level middleware: `router.get(path, requireAuth('admin'), handler)`.

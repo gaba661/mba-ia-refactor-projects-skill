@@ -1,12 +1,17 @@
 const express = require('express');
-const checkoutRoutes = require('./checkoutRoutes');
-const adminRoutes = require('./adminRoutes');
-const userRoutes = require('./userRoutes');
+const asyncHandler = require('../utils/asyncHandler');
+const { Roles } = require('../utils/constants');
 
-module.exports = (controllers) => {
+// Access policy:
+//   POST   /api/login                   → public
+//   POST   /api/checkout                → public (existing customers must send their password)
+//   GET    /api/admin/financial-report  → admin
+//   DELETE /api/users/:id               → admin
+module.exports = ({ controllers, requireAuth }) => {
     const router = express.Router();
-    router.use(checkoutRoutes(controllers));
-    router.use(adminRoutes(controllers));
-    router.use(userRoutes(controllers));
+    router.post('/login', asyncHandler(controllers.auth.login));
+    router.post('/checkout', asyncHandler(controllers.checkout.create));
+    router.get('/admin/financial-report', requireAuth(Roles.ADMIN), asyncHandler(controllers.report.financial));
+    router.delete('/users/:id', requireAuth(Roles.ADMIN), asyncHandler(controllers.user.remove));
     return router;
 };

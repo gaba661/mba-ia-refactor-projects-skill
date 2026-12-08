@@ -1,15 +1,10 @@
 const PaymentStatus = Object.freeze({ PAID: 'PAID', DENIED: 'DENIED' });
 
-// Regra do gateway simulado: apenas cartões com este prefixo são aprovados.
+// Simulated gateway rule kept from the original: cards starting with "4" are approved.
 const APPROVED_CARD_PREFIX = '4';
+const COURSE_ACTIVE = 1;
+const UNKNOWN_STUDENT = 'Unknown';
 
-const Messages = Object.freeze({
-    BAD_REQUEST: 'Bad Request',
-    COURSE_NOT_FOUND: 'Curso não encontrado',
-    PAYMENT_DENIED: 'Pagamento recusado',
-    CHECKOUT_SUCCESS: 'Sucesso',
-    USER_DELETED: 'Usuário deletado, mas as matrículas e pagamentos ficaram sujos no banco.',
-    INTERNAL_ERROR: 'Erro interno',
-});
+const Roles = Object.freeze({ ADMIN: 'admin', USER: 'user' });
 
-module.exports = { PaymentStatus, APPROVED_CARD_PREFIX, Messages };
+module.exports = { PaymentStatus, APPROVED_CARD_PREFIX, COURSE_ACTIVE, UNKNOWN_STUDENT, Roles };

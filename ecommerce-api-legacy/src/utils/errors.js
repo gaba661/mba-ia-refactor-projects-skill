@@ -1,3 +1,4 @@
+// Errors are answered as plain text, as the original API does.
 class HttpError extends Error {
     constructor(status, message) {
         super(message);
@@ -5,4 +6,6 @@ class HttpError extends Error {
     }
 }
 
-module.exports = { HttpError };
+const badRequest = () => new HttpError(400, 'Bad Request');
+
+module.exports = { HttpError, badRequest };

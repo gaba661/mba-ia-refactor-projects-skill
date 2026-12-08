@@ -1,34 +1,36 @@
 """Fluxos de pedido que cruzam produtos e pedidos."""
-from models import pedido as pedido_model
-from models import produto as produto_model
+from database import transaction
+from models import pedido_model, produto_model
 from services import notificacao_service
-from utils.constants import STATUS_PENDENTE
-from utils.errors import ValidationError
+from utils.errors import AppError
+
+
+def _erro_pedido(mensagem):
+    return AppError(mensagem, status=400, extra={"sucesso": False})
 
 
 def criar_pedido(conn, usuario_id, itens):
-    """Valida estoque, grava pedido + itens e baixa o estoque numa única transação."""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    """Valida estoque e grava pedido, itens e baixa de estoque numa única transação."""
+    with transaction(conn):
+        produtos = {}
+        quantidade_por_produto = {}
         total = 0
-        precos = {}
         for item in itens:
-            produto = produto_model.buscar_por_id(conn, item["produto_id"])
+            produto_id = item["produto_id"]
+            produto = produtos.get(produto_id) or produto_model.buscar_por_id(conn, produto_id)
             if produto is None:
-                raise ValidationError(f"Produto {item['produto_id']} não encontrado", com_sucesso=True)
-            if produto["estoque"] < item["quantidade"]:
-                raise ValidationError("Estoque insuficiente para " + produto["nome"], com_sucesso=True)
-            precos[item["produto_id"]] = produto["preco"]
-            total = total + produto["preco"] * item["quantidade"]
+                raise _erro_pedido("Produto " + str(produto_id) + " não encontrado")
+            produtos[produto_id] = produto
+            quantidade_por_produto[produto_id] = quantidade_por_produto.get(produto_id, 0) + item["quantidade"]
+            if produto["estoque"] < quantidade_por_produto[produto_id]:
+                raise _erro_pedido("Estoque insuficiente para " + produto["nome"])
+            total = total + (produto["preco"] * item["quantidade"])
 
-        pedido_id = pedido_model.inserir(conn, usuario_id, STATUS_PENDENTE, total)
+        pedido_id = pedido_model.inserir(conn, usuario_id, total)
         for item in itens:
-            pedido_model.inserir_item(conn, pedido_id, item["produto_id"], item["quantidade"], precos[item["produto_id"]])
+            produto = produtos[item["produto_id"]]
+            pedido_model.inserir_item(conn, pedido_id, item["produto_id"], item["quantidade"], produto["preco"])
             produto_model.baixar_estoque(conn, item["produto_id"], item["quantidade"])
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
 
     notificacao_service.pedido_criado(pedido_id, usuario_id)
     return {"pedido_id": pedido_id, "total": total}

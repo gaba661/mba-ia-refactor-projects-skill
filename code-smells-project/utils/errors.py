@@ -1,16 +1,14 @@
-"""Erros de domínio mapeados para respostas HTTP pelo error handler central."""
+"""Erros de domínio mapeados para status HTTP pelo error handler central."""
 
 
 class AppError(Exception):
     status = 400
 
-    def __init__(self, mensagem, status=None, com_sucesso=False):
+    def __init__(self, mensagem, status=None, extra=None):
         super().__init__(mensagem)
         self.mensagem = mensagem
-        if status is not None:
-            self.status = status
-        # Algumas respostas originais incluem "sucesso": false junto do erro.
-        self.com_sucesso = com_sucesso
+        self.status = status or self.status
+        self.extra = extra or {}
 
 
 class ValidationError(AppError):

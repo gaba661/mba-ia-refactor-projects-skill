@@ -1,3 +1,4 @@
+"""Rotas públicas de sistema."""
 from flask import Blueprint
 
 from controllers import sistema_controller as c

@@ -1,41 +1,34 @@
-"""Validação de entrada compartilhada pelos controllers."""
+"""Validação de entrada por recurso (compartilhada entre criação e atualização)."""
 from utils.constants import (
-    CATEGORIA_PADRAO,
-    CATEGORIAS_VALIDAS,
-    NOME_PRODUTO_MAX,
-    NOME_PRODUTO_MIN,
-    STATUS_PEDIDO_VALIDOS,
+    CATEGORIA_PADRAO, CATEGORIAS_VALIDAS, NOME_PRODUTO_MAX, NOME_PRODUTO_MIN, STATUS_VALIDOS,
 )
 from utils.errors import ValidationError
 
 
-def _numero(valor):
+def _eh_numero(valor):
     return isinstance(valor, (int, float)) and not isinstance(valor, bool)
 
 
-def _inteiro(valor):
-    return isinstance(valor, int) and not isinstance(valor, bool)
+def _para_id(valor):
+    """Aceita inteiro ou string numérica; devolve None se inválido."""
+    if isinstance(valor, bool):
+        return None
+    if isinstance(valor, int):
+        return valor
+    if isinstance(valor, str) and valor.strip().isdigit():
+        return int(valor)
+    return None
 
 
-def exigir_json(dados, mensagem="Dados inválidos"):
+def validar_produto(dados, completo=True):
+    """completo=True (criação) também aplica tamanho do nome e lista de categorias."""
     if not dados or not isinstance(dados, dict):
-        raise ValidationError(mensagem)
-    return dados
-
-
-def validar_produto(dados, regras_cadastro=True):
-    """Valida o corpo de criação/atualização de produto.
-
-    regras_cadastro=False mantém o comportamento original da atualização,
-    que não checava tamanho do nome nem categoria.
-    """
-    dados = exigir_json(dados)
-    if "nome" not in dados:
-        raise ValidationError("Nome é obrigatório")
-    if "preco" not in dados:
-        raise ValidationError("Preço é obrigatório")
-    if "estoque" not in dados:
-        raise ValidationError("Estoque é obrigatório")
+        raise ValidationError("Dados inválidos")
+    for campo, mensagem in (("nome", "Nome é obrigatório"),
+                            ("preco", "Preço é obrigatório"),
+                            ("estoque", "Estoque é obrigatório")):
+        if campo not in dados:
+            raise ValidationError(mensagem)
 
     nome = dados["nome"]
     descricao = dados.get("descricao", "")
@@ -44,52 +37,46 @@ def validar_produto(dados, regras_cadastro=True):
     categoria = dados.get("categoria", CATEGORIA_PADRAO)
 
     if not isinstance(nome, str):
-        raise ValidationError("Nome inválido")
+        raise ValidationError("Nome deve ser texto")
     if not isinstance(descricao, str):
-        raise ValidationError("Descrição inválida")
-    if not _numero(preco):
-        raise ValidationError("Preço inválido")
-    if not _numero(estoque):
-        raise ValidationError("Estoque inválido")
-    if not isinstance(categoria, str):
-        raise ValidationError("Categoria inválida. Válidas: " + str(CATEGORIAS_VALIDAS))
-
+        raise ValidationError("Descrição deve ser texto")
+    if not _eh_numero(preco):
+        raise ValidationError("Preço deve ser numérico")
+    if not _eh_numero(estoque):
+        raise ValidationError("Estoque deve ser numérico")
     if preco < 0:
         raise ValidationError("Preço não pode ser negativo")
     if estoque < 0:
         raise ValidationError("Estoque não pode ser negativo")
-
-    if regras_cadastro:
+    if completo:
         if len(nome) < NOME_PRODUTO_MIN:
             raise ValidationError("Nome muito curto")
         if len(nome) > NOME_PRODUTO_MAX:
             raise ValidationError("Nome muito longo")
         if categoria not in CATEGORIAS_VALIDAS:
             raise ValidationError("Categoria inválida. Válidas: " + str(CATEGORIAS_VALIDAS))
+    elif not isinstance(categoria, str):
+        raise ValidationError("Categoria deve ser texto")
 
-    return {"nome": nome, "descricao": descricao, "preco": preco, "estoque": estoque, "categoria": categoria}
+    return {"nome": nome, "descricao": descricao, "preco": preco,
+            "estoque": estoque, "categoria": categoria}
 
 
-def validar_filtros_busca(args):
-    def _float(nome):
-        valor = args.get(nome)
-        if not valor:
-            return None
-        try:
-            return float(valor)
-        except ValueError:
-            raise ValidationError(f"Parâmetro {nome} inválido")
-
-    return {
-        "termo": args.get("q", ""),
-        "categoria": args.get("categoria") or None,
-        "preco_min": _float("preco_min"),
-        "preco_max": _float("preco_max"),
-    }
+def validar_busca(args):
+    filtros = {"termo": args.get("q", ""), "categoria": args.get("categoria", None),
+               "preco_min": args.get("preco_min", None), "preco_max": args.get("preco_max", None)}
+    for campo in ("preco_min", "preco_max"):
+        if filtros[campo]:
+            try:
+                filtros[campo] = float(filtros[campo])
+            except ValueError:
+                raise ValidationError("Parâmetro " + campo + " inválido")
+    return filtros
 
 
 def validar_usuario(dados):
-    dados = exigir_json(dados)
+    if not dados or not isinstance(dados, dict):
+        raise ValidationError("Dados inválidos")
     nome = dados.get("nome", "")
     email = dados.get("email", "")
     senha = dados.get("senha", "")
@@ -110,30 +97,47 @@ def validar_login(dados):
 
 
 def validar_pedido(dados):
-    dados = exigir_json(dados)
+    if not dados or not isinstance(dados, dict):
+        raise ValidationError("Dados inválidos")
     usuario_id = dados.get("usuario_id")
     itens = dados.get("itens", [])
-
     if not usuario_id:
         raise ValidationError("Usuario ID é obrigatório")
-    if not _inteiro(usuario_id):
+    usuario_id = _para_id(usuario_id)
+    if usuario_id is None:
         raise ValidationError("Usuario ID inválido")
-    if not itens or not isinstance(itens, list):
+    if not itens:
         raise ValidationError("Pedido deve ter pelo menos 1 item")
+    if not isinstance(itens, list):
+        raise ValidationError("Itens do pedido inválidos")
+
+    itens_validos = []
     for item in itens:
-        if (
-            not isinstance(item, dict)
-            or not _inteiro(item.get("produto_id"))
-            or not _inteiro(item.get("quantidade"))
-            or item["quantidade"] <= 0
-        ):
-            raise ValidationError("Item inválido: produto_id e quantidade (inteiro positivo) são obrigatórios")
-    return usuario_id, [{"produto_id": i["produto_id"], "quantidade": i["quantidade"]} for i in itens]
+        produto_id = _para_id(item.get("produto_id")) if isinstance(item, dict) else None
+        quantidade = item.get("quantidade") if isinstance(item, dict) else None
+        if produto_id is None or not isinstance(quantidade, int) or isinstance(quantidade, bool) \
+                or quantidade <= 0:
+            raise ValidationError(
+                "Item inválido: produto_id e quantidade (inteiro maior que zero) são obrigatórios")
+        itens_validos.append({"produto_id": produto_id, "quantidade": quantidade})
+    return usuario_id, itens_validos
 
 
 def validar_status(dados):
     dados = dados if isinstance(dados, dict) else {}
     novo_status = dados.get("status", "")
-    if novo_status not in STATUS_PEDIDO_VALIDOS:
+    if not isinstance(novo_status, str) or novo_status not in STATUS_VALIDOS:
         raise ValidationError("Status inválido")
     return novo_status
+
+
+def validar_query_admin(dados):
+    dados = dados if isinstance(dados, dict) else {}
+    query = dados.get("sql", "")
+    if not query:
+        raise ValidationError("Query não informada")
+    if not isinstance(query, str):
+        raise ValidationError("Query inválida")
+    if not query.strip().upper().startswith("SELECT"):
+        raise ValidationError("Apenas consultas SELECT são permitidas")
+    return query

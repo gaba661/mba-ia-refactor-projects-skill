@@ -25,13 +25,20 @@ From the Phase 1 route inventory, build an ordered list:
 - `GET` routes: call them directly; for `/<id>` use an id that exists in the seed and one that does not (404).
 - `POST/PUT/PATCH`: send a minimal **valid** body derived from the validation code (required fields, allowed values). Add one invalid body per route when cheap (missing field → expect 4xx).
 - `DELETE`: run last for each resource, on an id created during the run.
-- Destructive admin routes (reset, raw query): call them **last**, and after the refactor expect the protected behavior (403 without token).
+- Destructive admin routes (reset, raw query): call them **last**.
+
+### 4.1 Authenticated calls (after T-13)
+The original has no authentication, so the baseline is captured without tokens. After the refactor:
+- log in with seed accounts — one per role the policy uses (e.g. an admin and a regular user) — and keep their tokens; a project without a role column needs `ADMIN_EMAILS` set for the run;
+- replay the whole baseline list with the token of a role allowed on each route (an admin token usually covers all of them): every response must match the baseline;
+- add probes per protected route: no token → 401; a forged token (e.g. the original fake value, or a valid token with one character changed) → 401; a lower role on an elevated route, or another user on an owner route → 403;
+- public routes must still answer without a token.
 Use `curl -s -o body -w '%{http_code}'` or a short script in the stack's language. Keep the same order in both runs: ids then match.
 
 ## 5. Comparison
 For each request compare status code and response **shape** (JSON keys and types, envelope, plain-text vs JSON). Values that legitimately change between runs: timestamps, random tokens, generated secrets.
 - **Same** → ✓.
-- **Different but listed in `mvc-guidelines.md` §5** (security-driven) → ✓, and list it in `## Contract Changes`.
+- **Different but listed in `mvc-guidelines.md` §5** (security-driven, e.g. 401/403 probes, `token` field in the login response) → ✓, and list it in `## Contract Changes`.
 - **Anything else** → regression: fix and rerun until it matches.
 
 Also check:

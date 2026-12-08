@@ -1,5 +1,6 @@
 from database import db
 from utils.dates import utc_now
+from utils.constants import DEFAULT_COLOR
 
 
 class Category(db.Model):
@@ -8,7 +9,7 @@ class Category(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
     description = db.Column(db.String(300), nullable=True)
-    color = db.Column(db.String(7), default='#000000')
+    color = db.Column(db.String(7), default=DEFAULT_COLOR)
     created_at = db.Column(db.DateTime, default=utc_now)
 
     def to_dict(self):
@@ -21,7 +22,7 @@ class Category(db.Model):
         }
 
     @classmethod
-    def get(cls, category_id):
+    def find_by_id(cls, category_id):
         return db.session.get(cls, category_id)
 
     @classmethod
@@ -29,5 +30,9 @@ class Category(db.Model):
         return db.session.execute(db.select(cls).order_by(cls.id)).scalars().all()
 
     @classmethod
-    def count(cls):
-        return db.session.scalar(db.select(db.func.count(cls.id)))
+    def count_all(cls):
+        return db.session.execute(db.select(db.func.count(cls.id))).scalar_one()
+
+    @classmethod
+    def delete_all(cls):
+        db.session.execute(db.delete(cls))

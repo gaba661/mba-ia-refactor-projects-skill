@@ -9,9 +9,12 @@ function hashPassword(password) {
     return `${salt}:${key}`;
 }
 
-// Usada quando o checkout não informa senha: a conta não fica com uma senha conhecida.
-function randomPassword() {
-    return crypto.randomBytes(24).toString('hex');
+function verifyPassword(password, stored) {
+    const [salt, key] = String(stored || '').split(':');
+    if (!salt || !key) return false;
+    const expected = Buffer.from(key, 'hex');
+    const actual = crypto.scryptSync(String(password), salt, KEY_LENGTH);
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
-module.exports = { hashPassword, randomPassword };
+module.exports = { hashPassword, verifyPassword };

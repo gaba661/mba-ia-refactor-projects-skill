@@ -51,4 +51,5 @@ app.py                         # create_app() + `app = create_app()` + __main__ 
 - Comparing `int` with a JSON string (`"alta" < 1`) raises `TypeError` → validate types (T-10).
 - A sqlite3 connection created at import with `check_same_thread=False` is shared across threads — replace with per-request connections (T-05).
 - `werkzeug.security` (`generate_password_hash`, `check_password_hash`) ships with Flask: no new dependency for hashing.
+- `itsdangerous.URLSafeTimedSerializer` ships with Flask: signed, expiring auth tokens (T-13) without a new dependency. Apply the guard as a decorator where routes are registered (`view_func=require_auth("admin")(controller.fn)`).
 - `jsonify` sorts keys only with `app.json.sort_keys = True` (default in Flask ≥ 2.3 is True) — key order is not part of the contract; key set is.

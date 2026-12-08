@@ -16,8 +16,11 @@ A aplicação sobe em `http://localhost:5000`. O banco SQLite (`loja.db`) é cri
 | Variável | Padrão | Uso |
 |---|---|---|
 | `PORT` / `HOST` | `5000` / `0.0.0.0` | endereço do servidor |
-| `FLASK_DEBUG` | `0` | `1` liga o modo debug (só em desenvolvimento) |
-| `SECRET_KEY` | aleatória a cada boot | chave de assinatura do Flask |
+| `FLASK_DEBUG` | `0` | `1` liga o modo debug (nunca em produção) |
 | `DB_PATH` | `loja.db` | arquivo SQLite |
-| `ADMIN_TOKEN` | (vazio) | habilita `/admin/*` via header `X-Admin-Token`; sem ele essas rotas respondem 403 |
-| `CORS_ORIGINS` | `*` | origens permitidas |
+| `SECRET_KEY` | aleatória a cada boot | assinatura dos tokens de login |
+| `TOKEN_TTL_SECONDS` | `3600` | validade do token |
+| `CORS_ORIGINS` | `*` | origens permitidas (separadas por vírgula) |
+| `SEED_ADMIN_PASSWORD` / `SEED_CLIENT_PASSWORD` | geradas e exibidas no log do primeiro boot | senhas dos usuários de exemplo |
+
+Rotas protegidas exigem `Authorization: Bearer <token>`, com o token devolvido por `POST /login`.

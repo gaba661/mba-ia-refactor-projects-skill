@@ -6,149 +6,137 @@ Stack:   Python + Flask 3.1.1
 Files:   4 analyzed | ~780 lines of code
 
 ## Summary
-CRITICAL: 6 | HIGH: 5 | MEDIUM: 5 | LOW: 4
+CRITICAL: 6 | HIGH: 4 | MEDIUM: 4 | LOW: 4
 
 ## Findings
 
 ### [CRITICAL] SQL Injection
-File: models.py:28
-Also at: models.py:47-50, models.py:57-61, models.py:68, models.py:92, models.py:109-111, models.py:126-129, models.py:140, models.py:148-151, models.py:155, models.py:157-161, models.py:163-166, models.py:174, models.py:188, models.py:192, models.py:220, models.py:224, models.py:279-281, models.py:289-299
-Description: todas as queries são montadas por concatenação de strings com valores da requisição, ex.: `login_usuario` executa `"SELECT * FROM usuarios WHERE email = '" + email + "' AND senha = '" + senha + "'"` e `buscar_produtos` concatena `termo` e `categoria` (query string) em `LIKE '%" + termo + "%'`.
-Impact: qualquer cliente faz login sem senha (`email = "admin@loja.com' --"`), lê ou apaga qualquer tabela via `/produtos/busca?q=...` ou pelos campos de `POST /produtos` e `PUT /pedidos/<id>/status`.
-Recommendation: usar placeholders `?` com tupla de parâmetros em todas as queries, inclusive no filtro dinâmico de busca → T-01
+File: models.py:47-50
+Also at: models.py:28, models.py:57-61, models.py:68, models.py:92, models.py:109-111, models.py:126-129, models.py:140, models.py:148-151, models.py:155, models.py:157-161, models.py:163-166, models.py:174, models.py:188, models.py:192, models.py:220, models.py:224, models.py:279-281, models.py:289-297
+Description: todas as queries de `models.py` são montadas por concatenação: `criar_produto` faz `"INSERT INTO produtos ... VALUES ('" + nome + "', '" + descricao + "', ..."`, `login_usuario` faz `"SELECT * FROM usuarios WHERE email = '" + email + "' AND senha = '" + senha + "'"` e `buscar_produtos` injeta `termo`/`categoria` da query string em `LIKE '%" + termo + "%'`.
+Impact: qualquer cliente lê ou apaga todas as tabelas (ex.: `q=%' UNION SELECT id,nome,email,senha,tipo,criado_em,1,1 FROM usuarios --`) e faz login sem senha com `email = "admin@loja.com' --"`.
+Recommendation: usar placeholders `?` com tupla de parâmetros em todas as queries (incluindo LIKE e status) → T-01
 
 ### [CRITICAL] Dangerous Endpoint Without Protection
 File: app.py:59-78
 Also at: app.py:47-57
-Description: `POST /admin/query` (`executar_query`) executa qualquer SQL recebido em `dados["sql"]` e `POST /admin/reset-db` (`reset_database`) apaga `itens_pedido`, `pedidos`, `produtos` e `usuarios`, ambos sem nenhuma verificação de identidade.
-Impact: qualquer pessoa na rede lê senhas, altera preços ou apaga todo o banco com uma única requisição.
-Recommendation: remover `/admin/query` e proteger `/admin/reset-db` (desabilitado por padrão, liberado só por flag de ambiente + token de admin) → T-13
+Description: `POST /admin/query` (`executar_query`) executa com `cursor.execute(query)` qualquer SQL recebido em `dados["sql"]` e faz `commit` de escritas; `POST /admin/reset-db` (`reset_database`) executa `DELETE FROM` nas 4 tabelas. Nenhum dos dois verifica identidade.
+Impact: um chamador anônimo apaga todo o banco, altera preços/papéis (`UPDATE usuarios SET tipo='admin'`) ou extrai todas as senhas com uma única requisição.
+Recommendation: proteger ambos com o papel `admin` (T-13) e restringir `/admin/query` a um único `SELECT` somente leitura → T-13
 
-### [CRITICAL] Sensitive Data Exposure — Passwords
-File: models.py:79-86
-Also at: models.py:95-102, models.py:126-129, models.py:109-111, database.py:75-83
-Description: a coluna `senha` é gravada em texto puro (`criar_usuario`, seed em `database.py`), comparada em texto puro no SQL de `login_usuario` e devolvida no JSON de `GET /usuarios` e `GET /usuarios/<id>` (`"senha": row["senha"]`).
-Impact: `GET /usuarios` entrega a senha de todos os usuários, incluindo `admin123` do administrador; um vazamento do `loja.db` expõe todas as credenciais.
-Recommendation: armazenar hash com `werkzeug.security.generate_password_hash`, verificar com `check_password_hash` e remover `senha` dos serializadores → T-08
+### [CRITICAL] Missing Authentication / Authorization
+File: controllers.py:167-186
+Also at: app.py:14-16, app.py:18-19, app.py:23-26, app.py:28
+Description: `login` só devolve os dados do usuário (`{"dados": usuario, ...}`) sem emitir nenhum token, e nenhuma rota verifica identidade. `GET /usuarios`, `GET /usuarios/<id>`, `GET /pedidos`, `GET /pedidos/usuario/<id>` e `GET /relatorios/vendas` são anônimos; escritas de catálogo (`POST/PUT/DELETE /produtos`) e `PUT /pedidos/<id>/status` também; `POST /pedidos` aceita `usuario_id` do corpo (cria pedido em nome de qualquer um). Escalado a CRITICAL: anônimos leem dados pessoais e financeiros de outros usuários.
+Impact: qualquer pessoa lista e-mails/senhas de todos os clientes, lê pedidos alheios, aprova/cancela pedidos, altera ou apaga produtos e vê o faturamento.
+Recommendation: emitir token assinado no login e aplicar guard por rota — público: `/`, `/health`, `GET /produtos*`, `POST /usuarios`, `POST /login`; autenticado: `POST /pedidos` (usuário do token); dono ou admin: `GET /usuarios/<id>`, `GET /pedidos/usuario/<id>`; admin: `GET /usuarios`, `GET /pedidos`, `PUT /pedidos/<id>/status`, `POST/PUT/DELETE /produtos`, `GET /relatorios/vendas`, `/admin/*` → T-13
 
-### [CRITICAL] Sensitive Data Exposure — Secrets in /health
-File: controllers.py:285-289
-Description: `health_check` devolve `"secret_key": "minha-chave-super-secreta-123"`, `"db_path": "loja.db"`, `"debug": True` e `"ambiente": "producao"` a qualquer cliente; os erros devolvem `str(e)` em `"detalhes"` (controllers.py:292).
-Impact: a SECRET_KEY permite forjar sessões/cookies assinados do Flask; caminho do banco e modo debug facilitam outros ataques.
-Recommendation: `/health` deve informar só status, conexão e contagens; nada de configuração nem texto de exceção → T-08
+### [CRITICAL] Sensitive Data Exposure
+File: models.py:72-103
+Also at: database.py:31, database.py:75-79, models.py:109-111, models.py:126-129, controllers.py:276-290, controllers.py:10-12
+Description: `get_todos_usuarios` e `get_usuario_por_id` incluem `"senha": row["senha"]` no dict devolvido por `/usuarios`; senhas são gravadas e comparadas em texto puro (coluna `senha TEXT`, seed `"admin123"`, `"123456"`); `health_check` devolve `"secret_key": "minha-chave-super-secreta-123"`, `"db_path": "loja.db"` e `"debug": True`; os handlers devolvem `str(e)` ao cliente.
+Impact: vazamento de todas as credenciais por uma rota pública e da chave de assinatura da aplicação pelo health check; um dump do banco expõe senhas reutilizáveis.
+Recommendation: hash com `werkzeug.security`, serializador sem `senha`, health check só com status/contagens e mensagens de erro genéricas → T-08
 
 ### [CRITICAL] Hardcoded Credentials
 File: app.py:7
 Also at: controllers.py:289, database.py:76-78
-Description: `app.config["SECRET_KEY"] = "minha-chave-super-secreta-123"` está no código-fonte e repetido literalmente em `health_check`; as senhas de seed (`admin123`, `123456`, `senha123`) também estão inline.
-Impact: qualquer pessoa com acesso ao repositório tem a chave de assinatura e a senha do admin.
-Recommendation: módulo `config.py` lendo `SECRET_KEY` do ambiente (valor aleatório gerado no boot se ausente), sem fallback literal → T-02
+Description: `app.config["SECRET_KEY"] = "minha-chave-super-secreta-123"` literal no código e repetido em `health_check`; senhas de seed (`"admin123"` do usuário admin) fixas no código.
+Impact: quem tem acesso ao repositório (ou ao `/health`) conhece a chave de assinatura e a senha do administrador.
+Recommendation: módulo `config.py` lendo `SECRET_KEY` e senha de seed do ambiente, sem literal fixo para produção → T-02
 
 ### [CRITICAL] God Module
 File: models.py:1-314
-Also at: controllers.py:1-292
-Description: `models.py` concentra acesso a dados de 4 domínios (produtos, usuários, pedidos, relatórios) mais regras de negócio (cálculo de total e checagem de estoque em `criar_pedido`, faixas de desconto em `relatorio_vendas`); `controllers.py` concentra os handlers de todos os domínios, além de SQL direto em `health_check`.
-Impact: qualquer mudança em um domínio mexe no mesmo arquivo de todos; impossível testar regras sem banco.
-Recommendation: dividir em `models/<entidade>.py`, `services/` e `controllers/<recurso>_controller.py` por domínio → T-03
-
-### [HIGH] Unsafe Runtime Configuration
-File: app.py:88
-Also at: app.py:8, app.py:9, controllers.py:288
-Description: `app.run(host="0.0.0.0", port=5000, debug=True)` e `app.config["DEBUG"] = True` fixos no código, com porta sem override por ambiente; `CORS(app)` liberado para qualquer origem.
-Impact: o debugger Werkzeug fica acessível em todas as interfaces e permite execução remota de código.
-Recommendation: `DEBUG`, `HOST` e `PORT` vindos do ambiente (debug desligado por padrão, porta padrão 5000) → T-02
-
-### [HIGH] Global Mutable State
-File: database.py:4-11
-Description: `db_connection` é uma global reatribuída em `get_db()` (`global db_connection`) e a conexão única é aberta com `sqlite3.connect(db_path, check_same_thread=False)` e compartilhada por todas as requisições/threads.
-Impact: condições de corrida e commits misturados entre requisições concorrentes; impossível trocar o banco em testes.
-Recommendation: conexão por requisição via `flask.g` + `teardown_appcontext`, caminho do banco vindo da config → T-05
-
-### [HIGH] Multi-step Write Without Transaction
-File: models.py:133-169
-Description: `criar_pedido` faz `INSERT INTO pedidos`, N `INSERT INTO itens_pedido` e N `UPDATE produtos SET estoque` sem `BEGIN/ROLLBACK`; a checagem de estoque (models.py:144) ocorre fora de qualquer transação.
-Impact: uma falha no meio (ex.: `KeyError` em um item) deixa pedido sem itens ou estoque baixado parcialmente, que outra requisição pode commitar pela conexão compartilhada; vendas concorrentes podem deixar estoque negativo.
-Recommendation: executar o fluxo inteiro em uma transação (`with conn:`) num `PedidoService`, com rollback em erro → T-09
+Also at: controllers.py:1-292, app.py:1-88
+Description: `models.py` concentra acesso a dados de 4 domínios (produtos, usuários, pedidos, relatórios) e regras de negócio (faixas de desconto, verificação de estoque, criação de pedido); `controllers.py` cobre os mesmos 4 domínios mais health check com SQL; `app.py` mistura configuração, rotas, SQL administrativo e boot.
+Impact: qualquer alteração em um domínio toca arquivos compartilhados por todos; impossível testar regras isoladamente.
+Recommendation: dividir por entidade (models/, controllers/, routes/ por recurso) com app factory como raiz de composição → T-03
 
 ### [HIGH] Business Logic in the Wrong Layer
 File: models.py:256-262
-Also at: models.py:137-146, controllers.py:208-210, controllers.py:247-250, controllers.py:264-274, app.py:47-78
-Description: faixas de desconto (10%/5%/2%) dentro do "model" `relatorio_vendas`; cálculo de total e regra de estoque no acesso a dados; notificações de e-mail/SMS/push inline no controller `criar_pedido`; SQL direto em `health_check` e no entry point (`reset_database`, `executar_query`).
-Impact: regras não podem ser testadas sem HTTP e banco; mudar uma regra exige mexer em SQL e roteamento juntos.
-Recommendation: mover regras para `services/` (pedido, relatório, notificação) e deixar models só com SQL e controllers só com HTTP → T-04
+Also at: models.py:139-146, app.py:47-78, controllers.py:264-274, controllers.py:208-210, controllers.py:247-250
+Description: as faixas de desconto (`faturamento > 10000 → 0.1`, `> 5000 → 0.05`, `> 1000 → 0.02`) e a validação de estoque do pedido estão na camada de dados; SQL cru no entry point (`reset_database`, `executar_query`) e no controller `health_check`; "notificações" (e-mail/SMS/push) inline nos handlers `criar_pedido` e `atualizar_status_pedido`.
+Impact: regras não testáveis sem banco/HTTP; mudar a política de desconto ou de notificação exige mexer em SQL e rotas.
+Recommendation: mover regras para `services/` (pedido, relatório, notificação), deixar models só com SQL e controllers finos → T-04
 
-### [HIGH] Missing Authentication/Authorization
-File: app.py:11-30
-Also at: controllers.py:167-186
-Description: nenhuma rota verifica identidade; `POST /login` só devolve os dados do usuário, sem token ou sessão; `GET /usuarios`, `GET /pedidos` e `GET /relatorios/vendas` (dados financeiros) são públicos.
-Impact: qualquer cliente lista todos os usuários e pedidos e altera o status de qualquer pedido.
-Recommendation: introduzir autenticação por token e checagem de papel (admin) nas rotas sensíveis — altera o contrato, então tende a ser adiado → T-13
+### [HIGH] Global Mutable State
+File: database.py:4-11
+Description: `db_connection = None` em nível de módulo, reatribuído via `global db_connection` e aberto com `sqlite3.connect(db_path, check_same_thread=False)` — uma única conexão compartilhada por todas as threads/requisições; `db_path = "loja.db"` fixo.
+Impact: condições de corrida entre requisições concorrentes; uma transação interrompida fica pendente e é commitada pela próxima requisição; impossível trocar o banco em testes.
+Recommendation: conexão por requisição via `flask.g` com `teardown_appcontext`, caminho vindo de config → T-05
+
+### [HIGH] Unsafe Runtime Configuration
+File: app.py:88
+Also at: app.py:8, app.py:9
+Description: `app.run(host="0.0.0.0", port=5000, debug=True)` fixo, `app.config["DEBUG"] = True` e `CORS(app)` aberto a qualquer origem.
+Impact: o debugger Werkzeug fica acessível em todas as interfaces de rede (execução remota de código); porta sem override por ambiente.
+Recommendation: ler `FLASK_DEBUG`, `HOST`, `PORT` e origens CORS do ambiente com defaults seguros (debug desligado) → T-02
+
+### [HIGH] Multi-step Write Without Transaction
+File: models.py:133-169
+Description: `criar_pedido` valida estoque num laço, depois insere em `pedidos`, insere cada `itens_pedido` e faz `UPDATE produtos SET estoque = estoque - ...` sem `BEGIN/ROLLBACK`; itens repetidos com o mesmo `produto_id` passam na checagem individual e deixam o estoque negativo.
+Impact: uma falha no meio deixa pedido sem itens ou estoque baixado sem pedido (e o resto pendente é commitado pela próxima requisição na conexão compartilhada); venda acima do estoque.
+Recommendation: executar o fluxo inteiro em uma transação (`with conn:`), agregando quantidades por produto antes de validar → T-09
 
 ### [MEDIUM] N+1 Queries
 File: models.py:177-200
-Also at: models.py:209-232
-Description: em `get_pedidos_usuario` e `get_todos_pedidos`, para cada pedido roda um `SELECT * FROM itens_pedido` (linhas 188/220) e, para cada item, um `SELECT nome FROM produtos` (linhas 192/224).
-Impact: 1 + P + I queries por requisição de `GET /pedidos`; degrada linearmente com o volume.
-Recommendation: uma única query com `JOIN itens_pedido` e `LEFT JOIN produtos`, agrupando em Python → T-07
-
-### [MEDIUM] Duplicated Logic
-File: models.py:12-21
-Also at: models.py:31-40, models.py:304-313, models.py:79-86, models.py:95-102, models.py:171-201, models.py:203-233, controllers.py:28-50, controllers.py:72-90
-Description: o mapeamento linha→dict de produto aparece 3 vezes e o de usuário 2 vezes; `get_pedidos_usuario` e `get_todos_pedidos` são cópias diferindo só no `WHERE`; a validação de produto é repetida em `criar_produto` e `atualizar_produto` (e a do update esqueceu as regras de nome e categoria).
-Impact: correções precisam ser feitas em vários lugares e já divergiram (update aceita categoria inválida).
-Recommendation: helpers `_row_to_dict`/serializadores por entidade e um único validador de produto usado por create e update → T-10
+Also at: models.py:209-232, models.py:139-141, models.py:154-156
+Description: para cada pedido, `cursor2.execute("SELECT * FROM itens_pedido WHERE pedido_id = ...")` e, para cada item, `cursor3.execute("SELECT nome FROM produtos WHERE id = ...")`; `criar_pedido` busca o mesmo produto duas vezes por item.
+Impact: 1 + P + I queries por listagem de pedidos; cresce linearmente com o histórico.
+Recommendation: uma query de itens com `JOIN produtos` filtrada pelos ids dos pedidos e agrupamento em memória → T-07
 
 ### [MEDIUM] Missing Input Validation
-File: controllers.py:169-171
-Also at: controllers.py:239-240, app.py:61-62, controllers.py:43-50, controllers.py:118-121, controllers.py:195-201, models.py:144, controllers.py:245
-Description: `request.get_json()` usado sem checar `None` antes de `dados.get` (login, status, admin/query); `preco < 0`/`len(nome)` sem checar tipo; `float(preco_min)` sem guarda; itens do pedido sem validação de `produto_id`/`quantidade` (quantidade negativa aumenta o estoque); `atualizar_status_pedido` devolve 200 para pedido inexistente.
-Impact: corpo vazio ou tipo errado vira 500 em vez de 400; dados inválidos são gravados.
-Recommendation: validadores centralizados (`utils/validators.py`) que retornam 400 com mensagem clara → T-10
+File: controllers.py:37-46
+Also at: controllers.py:81-90, controllers.py:118-121, controllers.py:169-170, controllers.py:195-201, controllers.py:239-240, app.py:61-62
+Description: `preco < 0`/`estoque < 0` comparam valores do JSON sem checar tipo (`"preco": "abc"` → `TypeError` → 500); `atualizar_produto` não valida categoria nem tamanho do nome; `float(preco_min)` sem guarda → 500; `login`, `atualizar_status_pedido` e `executar_query` chamam `dados.get` com corpo possivelmente `None`; itens de `criar_pedido` não validam `produto_id`/`quantidade` (quantidade negativa aumenta o estoque).
+Impact: 500 em vez de 400 e dados inválidos gravados (estoque inflado, categoria fora da lista).
+Recommendation: validadores únicos por recurso usados em criação e atualização, com checagem de tipo e corpo nulo → T-10
+
+### [MEDIUM] Duplicated Logic
+File: models.py:171-233
+Also at: models.py:12-21, models.py:31-40, models.py:304-313, models.py:79-86, models.py:95-102, controllers.py:28-46, controllers.py:72-90
+Description: `get_pedidos_usuario` e `get_todos_pedidos` são cópias quase idênticas; o mapeamento row→dict de produto aparece 3 vezes e o de usuário 2 vezes; o bloco de validação de produto é copiado entre `criar_produto` e `atualizar_produto` (e já divergiu: só o primeiro valida categoria).
+Impact: correções aplicadas em um lugar e esquecidas no outro, como já ocorreu na validação.
+Recommendation: um `row_to_dict`/serializador por entidade, uma função de listagem de pedidos com filtro opcional e um validador compartilhado → T-10
 
 ### [MEDIUM] Scattered Error Handling
 File: controllers.py:10-12
 Also at: controllers.py:21-22, controllers.py:60-62, controllers.py:95-96, controllers.py:108-109, controllers.py:125-126, controllers.py:133-134, controllers.py:143-144, controllers.py:164-165, controllers.py:185-186, controllers.py:218-220, controllers.py:226-227, controllers.py:234-235, controllers.py:254-255, controllers.py:261-262, controllers.py:291-292, app.py:77-78
-Description: o mesmo `try/except Exception as e: return jsonify({"erro": str(e)}), 500` em todos os handlers; não existe `@app.errorhandler`; 404/405 do Flask saem em HTML enquanto o resto é JSON.
-Impact: mensagens internas do banco/Python vazam ao cliente; formato de erro inconsistente.
-Recommendation: `middlewares/error_handler.py` com handlers centrais (HTTPException e Exception) e erros de domínio tipados → T-06
-
-### [MEDIUM] Responsibility in the Wrong Module
-File: database.py:7-86
-Description: `get_db()` abre a conexão, cria as 4 tabelas (`CREATE TABLE IF NOT EXISTS`) e insere o seed de produtos e usuários, tudo na mesma função chamada a cada acesso.
-Impact: schema e seed acoplados ao acesso à conexão; impossível inicializar ou testar o banco separadamente.
-Recommendation: separar `get_db()/close_db()` de `init_db()` e `seed_db()` chamados uma vez no `create_app()` → T-04
-
-### [LOW] Magic Numbers / Magic Strings
-File: models.py:257-262
-Also at: controllers.py:47-50, controllers.py:52, controllers.py:242, controllers.py:247-250, app.py:36, controllers.py:285
-Description: limites `10000`/`5000`/`1000` e taxas `0.1`/`0.05`/`0.02`; tamanhos `2`/`200`; lista `categorias_validas` e lista de status inline; versão `"1.0.0"` duplicada.
-Impact: regras escondidas em literais e repetidas quando reaproveitadas.
-Recommendation: constantes nomeadas em `utils/constants.py` → T-12
+Description: o mesmo `try/except Exception as e: return jsonify({"erro": str(e)}), 500` repetido em 16 handlers, sem `@app.errorhandler` central; o texto da exceção (incluindo erros SQL) vai para o cliente.
+Impact: erros de validação viram 500, detalhes internos vazam e o formato de erro varia entre handlers.
+Recommendation: middleware `register_error_handlers(app)` com exceções de domínio mapeadas para 400/404 e 500 genérico → T-06
 
 ### [LOW] print Used as Logging
 File: controllers.py:8
 Also at: controllers.py:11, controllers.py:57, controllers.py:61, controllers.py:106, controllers.py:161, controllers.py:179, controllers.py:182, controllers.py:208-210, controllers.py:219, controllers.py:248, controllers.py:250, app.py:56, app.py:83-86
-Description: `print()` para eventos e erros, incluindo e-mails de usuários (`"Login falhou: " + email`).
-Impact: sem nível nem destino; PII em stdout.
-Recommendation: `logging.getLogger(__name__)` com níveis, sem PII → T-12
+Description: `print()` para eventos de negócio e erros, incluindo e-mails de usuários (`"Login falhou: " + email`).
+Impact: sem nível nem destino configurável; PII em stdout.
+Recommendation: `logging.getLogger(__name__)` com níveis, sem e-mail em claro → T-12
+
+### [LOW] Magic Numbers / Magic Strings
+File: models.py:257-262
+Also at: controllers.py:47-50, controllers.py:52, controllers.py:242, models.py:247-253, app.py:36, controllers.py:285
+Description: limiares `10000/5000/1000` e taxas `0.1/0.05/0.02` inline; limites de nome `2`/`200`; listas de categorias e status inline; strings de status `'pendente'`, `'aprovado'`, `'cancelado'` repetidas; versão `"1.0.0"` duplicada.
+Impact: regras escondidas em literais e duplicadas quando reutilizadas.
+Recommendation: constantes nomeadas em `utils/constants.py` → T-12
 
 ### [LOW] Poor Naming
-File: controllers.py:14
-Also at: controllers.py:56, controllers.py:64, controllers.py:98, controllers.py:136, controllers.py:160, models.py:24, models.py:187, models.py:191
-Description: `id` sobrescreve o builtin em handlers e funções de model; `cursor2`/`cursor3` genéricos.
-Impact: leitura confusa e risco de usar o builtin por engano.
-Recommendation: renomear internamente (`produto_id`, `usuario_id`, `itens_cursor`) mantendo os nomes públicos das rotas → T-12
+File: models.py:187-193
+Also at: models.py:219-225, controllers.py:14, controllers.py:56, controllers.py:64, controllers.py:98, controllers.py:160, models.py:24, models.py:54, models.py:65, models.py:89
+Description: `cursor2`/`cursor3`, parâmetro e variável `id` sombreando o builtin, `e`/`prod`/`dados` genéricos.
+Impact: leitura mais difícil e risco de sombrear `id()`.
+Recommendation: renomear internamente (`produto_id`, `itens_cursor`), sem alterar nomes do contrato → T-12
 
 ### [LOW] Dead Code / Unused Imports
 File: models.py:2
 Also at: database.py:2
 Description: `import sqlite3` em `models.py` e `import os` em `database.py` nunca são usados.
-Impact: ruído e falsa impressão de dependência.
-Recommendation: remover os imports não usados → T-12
+Impact: ruído e dependências aparentes falsas.
+Recommendation: remover imports não usados → T-12
 
 ## Deprecated APIs
-None found (checked: Flask 3.1.1 — `Flask`, `jsonify`, `request`, `add_url_rule`, `app.route`, `app.run`, no `before_first_request`/`Markup`/`json_encoder`/`FLASK_ENV`; flask-cors 5.0.1 — `CORS(app)`; Python stdlib `sqlite3` API; no `datetime.utcnow`, `imp`, `distutils`, `pkg_resources`; no lockfile present)
+None found (checked: Flask 3.1.1 — `before_first_request`, `json_encoder`, `from flask import Markup/escape`, `FLASK_ENV`; flask-cors 5.0.1 `CORS(app)`; Python stdlib — `datetime.utcnow`, `imp`, `distutils`, `pkg_resources`; no lockfile present).
 
 ================================
-Total: 20 findings
+Total: 18 findings
 ================================

@@ -1,5 +1,5 @@
-module.exports = ({ reportService }) => ({
-    financialReport: async (req, res) => {
-        res.json(await reportService.financialReport());
+module.exports = ({ financialReportService }) => ({
+    financial: async (req, res) => {
+        res.json(await financialReportService.build());
     },
 });

@@ -1,3 +1,4 @@
+"""Composition root: cria o app, carrega a config, registra rotas e handlers de erro."""
 import logging
 import secrets
 
@@ -12,24 +13,30 @@ from routes import register_routes
 logger = logging.getLogger(__name__)
 
 
-def create_app(config=Config):
-    """Composition root: configura, conecta e registra rotas e handlers."""
-    if not logging.getLogger().handlers:
-        logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
-
-    app = Flask(__name__)
-    app.config.from_object(config)
+def _ensure_secret_key(app):
     if not app.config.get('SECRET_KEY'):
         app.config['SECRET_KEY'] = secrets.token_hex(32)
-        logger.warning('SECRET_KEY não definida; usando chave aleatória nesta execução')
+        logger.warning('SECRET_KEY não definida; usando chave aleatória (tokens expiram ao reiniciar)')
 
-    CORS(app, origins=app.config['CORS_ORIGINS'])
+
+def _cors_origins(value):
+    origins = [origin.strip() for origin in value.split(',') if origin.strip()]
+    return '*' if origins in ([], ['*']) else origins
+
+
+def create_app(config_class=Config):
+    app = Flask(__name__)
+    app.config.from_object(config_class)
+    logging.basicConfig(level=app.config['LOG_LEVEL'], format='%(asctime)s %(levelname)s %(name)s: %(message)s')
+    _ensure_secret_key(app)
+
+    CORS(app, origins=_cors_origins(app.config['CORS_ORIGINS']))
     db.init_app(app)
     register_routes(app)
     register_error_handlers(app)
 
-    import models  # noqa: F401  (registra as tabelas antes do create_all)
     with app.app_context():
+        import models  # noqa: F401 — registra as tabelas antes do create_all
         db.create_all()
     return app
 

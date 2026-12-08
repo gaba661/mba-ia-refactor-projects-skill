@@ -1,6 +1,7 @@
 from flask import jsonify
 
-from services import report_service
+from middlewares.auth import ensure_owner_or_elevated
+from services import report_service, user_service
 
 
 def summary_report():
@@ -8,4 +9,6 @@ def summary_report():
 
 
 def user_report(user_id):
-    return jsonify(report_service.user_report(user_id)), 200
+    ensure_owner_or_elevated(user_id)
+    user = user_service.get_user(user_id)
+    return jsonify(report_service.user_report(user)), 200

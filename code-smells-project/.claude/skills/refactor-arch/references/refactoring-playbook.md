@@ -16,7 +16,7 @@ Concrete transformations, each with before/after in Python and JavaScript. Adapt
 | T-10 | One validator and one serializer per entity | AP-11, AP-12 |
 | T-11 | Replace deprecated APIs | AP-14 |
 | T-12 | Named constants, logger, naming and dead-code cleanup | AP-16..AP-19 |
-| T-13 | Protect a dangerous endpoint by configuration | AP-05 |
+| T-13 | Token authentication with role check (`require_auth`) | AP-05, AP-20 |
 
 ---
 
@@ -464,33 +464,120 @@ if (status === PaymentStatus.PAID) logger.info('payment approved');
 ```
 Remove imports, functions and dependencies that are never used (check with grep before deleting).
 
-## T-13 — Protect a dangerous endpoint by configuration
-**When**: AP-05 CRITICAL only — endpoints that execute client-supplied SQL/code or wipe/reset the whole database. Not for ordinary admin or report endpoints (those are deferred with the missing-authentication finding). **Check after**: without the token the route answers 403 with a JSON message; with the configured token it behaves as before.
+## T-13 — Token authentication with role check
+**When**: AP-20 (missing/fake authentication) and AP-05 (dangerous endpoints). Applies to every route outside the public set of `mvc-guidelines.md` §5.1. Never deferred. **Check after**: without a token a protected route answers 401; with a token whose role is not allowed, 403; with a token of an allowed role, exactly the baseline response. A fake or forged token is rejected.
+
+Pieces (no new dependency — Flask ships `itsdangerous`; Node ships `crypto`; use `jsonwebtoken`/`PyJWT` only if already declared):
+1. **Config**: `SECRET_KEY` from the environment (random at boot with a warning when unset, as in T-02) and `TOKEN_TTL_SECONDS` (default 3600).
+2. **Token service**: `issue(user)` signs `{sub: user id, role}` with an expiry; `verify(token)` returns the claims or `None` (bad signature, expired, malformed).
+3. **Login**: check the password with the model's hash check (T-08), then return the token. Keep the existing response fields; add `token`, or replace the fake value in the field that already exists. No login in the API → add `POST <prefix>/login` with the credential fields the users table already stores.
+4. **Guard** `require_auth(*roles)`: reads `Authorization: Bearer <token>` → 401 when missing/invalid; 403 when `roles` is given and the claim's role is not in it; otherwise exposes the user (`g.current_user` / `req.user`). It reloads the user by id when accounts can be deleted, so a deleted user's token stops working.
+5. **Ownership** `ensure_owner_or_role(owner_id, *roles)` for per-user resources (raise a domain `ForbiddenError` mapped to 403 by the T-06 handler).
+6. **Route table**: apply the guard where routes are registered, so the routes layer shows the access policy at a glance.
+7. **Role source**: the existing column (`role`, `tipo`, `is_admin`). If the users table has none, derive it at login from `ADMIN_EMAILS` (comma-separated, config) — no schema change; unset → nobody is admin and admin routes answer 403 (disabled by default).
+8. **Sign-up / update**: ignore role fields from callers who are not admins.
+9. **Error body**: use the project's error envelope (`{"erro": ...}`, `{"error": ...}`, or plain text if the API answers errors in text).
+10. **Dangerous endpoints (AP-05)**: `require_auth("admin")`; a raw-SQL endpoint runs on a read-only connection (`sqlite3.connect("file:<path>?mode=ro", uri=True)` or `PRAGMA query_only = ON`) and rejects multiple statements.
 
 Python — before:
 ```python
-@app.route("/admin/purge", methods=["POST"])
-def purge():
-    get_db().execute("DELETE FROM loans"); ...
+@app.route("/loans", methods=["GET"])
+def list_loans(): ...                       # anyone lists everything
+def login():
+    ...
+    return jsonify({"user": user, "token": "fake-token-" + str(user.id)})
 ```
 Python — after:
 ```python
-# middlewares/admin_guard.py
-def require_admin_token(view):
-    @wraps(view)
-    def wrapper(*args, **kwargs):
-        expected = current_app.config.get("ADMIN_TOKEN")
-        if not expected or not hmac.compare_digest(request.headers.get("X-Admin-Token", ""), expected):
-            return jsonify({"error": "Forbidden"}), 403
-        return view(*args, **kwargs)
-    return wrapper
+# services/token_service.py
+from flask import current_app
+from itsdangerous import BadSignature, URLSafeTimedSerializer   # SignatureExpired subclasses BadSignature
+
+def _serializer():
+    return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="auth-token")
+
+def issue_token(user_id, role):
+    return _serializer().dumps({"sub": user_id, "role": role})
+
+def verify_token(token):
+    try:
+        return _serializer().loads(token, max_age=current_app.config["TOKEN_TTL_SECONDS"])
+    except BadSignature:
+        return None
+
+# middlewares/auth.py
+from functools import wraps
+from flask import g, jsonify, request
+
+def require_auth(*roles):
+    def decorator(view):
+        @wraps(view)
+        def wrapper(*args, **kwargs):
+            header = request.headers.get("Authorization", "")
+            claims = verify_token(header[7:]) if header.startswith("Bearer ") else None
+            if claims is None or user_model.find_by_id(claims["sub"]) is None:
+                return jsonify({"error": "Authentication required"}), 401
+            if roles and claims["role"] not in roles:
+                return jsonify({"error": "Forbidden"}), 403
+            g.current_user = claims
+            return view(*args, **kwargs)
+        return wrapper
+    return decorator
+
+def ensure_owner_or_role(owner_id, *roles):
+    if g.current_user["sub"] != owner_id and g.current_user["role"] not in roles:
+        raise ForbiddenError("Forbidden")
+
+# controllers/auth_controller.py
+def login():
+    data = request.get_json(silent=True) or {}
+    user = user_model.find_by_email(data.get("email", ""))
+    if not user or not user_model.check_password(user, data.get("password", "")):
+        return jsonify({"error": "Invalid credentials"}), 401
+    return jsonify({"user": serialize_user(user), "token": issue_token(user["id"], user["role"])}), 200
+
+# routes/loan_routes.py
+bp.add_url_rule("/loans", view_func=require_auth("admin")(loan_controller.list_all), methods=["GET"])
+bp.add_url_rule("/loans/<int:loan_id>", view_func=require_auth()(loan_controller.get), methods=["GET"])
 ```
 JavaScript — after:
 ```js
-module.exports = (config) => (req, res, next) => {
-  const token = req.get('X-Admin-Token') || '';
-  if (!config.adminToken || token !== config.adminToken) return res.status(403).json({ error: 'Forbidden' });
+// services/tokenService.js
+const crypto = require('crypto');
+module.exports = (config) => {
+  const sign = (data) => crypto.createHmac('sha256', config.secretKey).update(data).digest('base64url');
+  return {
+    issue(user) {
+      const exp = Date.now() + config.tokenTtlSeconds * 1000;
+      const payload = Buffer.from(JSON.stringify({ sub: user.id, role: user.role, exp })).toString('base64url');
+      return `${payload}.${sign(payload)}`;
+    },
+    verify(token) {
+      const [payload, sig] = String(token || '').split('.');
+      if (!payload || !sig) return null;
+      const expected = Buffer.from(sign(payload));
+      const given = Buffer.from(sig);
+      if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
+      try {
+        const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
+        return claims.exp > Date.now() ? claims : null;
+      } catch { return null; }
+    },
+  };
+};
+
+// middlewares/auth.js
+module.exports = (tokens) => (...roles) => (req, res, next) => {
+  const [scheme, token] = (req.get('Authorization') || '').split(' ');
+  const claims = scheme === 'Bearer' ? tokens.verify(token) : null;
+  if (!claims) return res.status(401).json({ error: 'Authentication required' });
+  if (roles.length && !roles.includes(claims.role)) return res.status(403).json({ error: 'Forbidden' });
+  req.user = claims;
   next();
 };
+
+// routes/loanRoutes.js
+router.get('/admin/loans-report', requireAuth('admin'), reportController.show);
+router.delete('/members/:id', requireAuth('admin'), memberController.remove);
 ```
-`ADMIN_TOKEN` unset (the default) means the endpoint is disabled. Endpoints that execute arbitrary SQL should also be limited to read-only statements even with the token, or removed only if the user agrees.
+A project with no users at all (nothing to log in with) uses the same guard with a static token per role read from the environment (`ADMIN_TOKEN`), compared with `hmac.compare_digest` / `crypto.timingSafeEqual`; unset → the routes answer 403.

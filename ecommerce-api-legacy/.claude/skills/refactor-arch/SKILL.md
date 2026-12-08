@@ -86,6 +86,7 @@ Read `references/mvc-guidelines.md`, `references/refactoring-playbook.md` and `r
 
 **3.1 Plan**
 - Pick the target tree from `mvc-guidelines.md` according to the Phase 1 classification (A: full restructure; B: keep existing layers, add the missing ones and move misplaced code; C: targeted fixes only).
+- Classify every route with the access policy (`mvc-guidelines.md` §5.1). Security findings (AP-01, AP-02, AP-03, AP-05, AP-20) are always resolved, never deferred; authentication uses playbook T-13.
 - Print a short mapping: `old file/symbol → new location`, and the findings each step resolves. Then execute it — no further confirmation needed.
 
 **3.2 Execute layer by layer**, applying the playbook pattern cited in each finding:
@@ -93,7 +94,7 @@ config → database/connection → models → services (if needed) → controlle
 
 **3.3 Validate** (as `validation.md` describes)
 - Boot the refactored app: it must start without errors or new warnings.
-- Call every route from the inventory again and compare with the baseline. Any difference not justified by a reported security fix is a regression → fix it and re-run.
+- Call every route from the inventory again and compare with the baseline, using tokens on protected routes and adding the 401/403 probes (`validation.md` §4.1). Any difference not justified by a reported security fix is a regression → fix it and re-run.
 - Re-audit the new files against the catalog. Remaining CRITICAL/HIGH that are fixable without changing the contract → fix them.
 - Stop every process you started.
 
@@ -112,6 +113,7 @@ Resolved: <n>/<N> | Deferred: <k>
 
 ## Contract Changes
 <route | before | after | reason>   or   None
+Access policy: <route → public | authenticated | owner or <role> | <role>>   (when T-13 was applied)
 
 ## Validation
 ✓ Application boots without errors

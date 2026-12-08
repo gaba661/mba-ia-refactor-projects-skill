@@ -1,4 +1,4 @@
-"""Script para popular o banco com dados iniciais"""
+"""Script para popular o banco com dados iniciais (uma única transação)."""
 from datetime import timedelta
 
 from app import app
@@ -8,74 +8,75 @@ from models.task import Task
 from models.user import User
 from utils.dates import utc_now
 
-USERS = [
-    {'name': 'João Silva', 'email': 'joao@email.com', 'password': '1234', 'role': 'admin'},
-    {'name': 'Maria Santos', 'email': 'maria@email.com', 'password': 'abcd', 'role': 'user'},
-    {'name': 'Pedro Oliveira', 'email': 'pedro@email.com', 'password': 'pass', 'role': 'manager'},
-]
 
-CATEGORIES = [
-    {'name': 'Backend', 'description': 'Tarefas de backend', 'color': '#3498db'},
-    {'name': 'Frontend', 'description': 'Tarefas de frontend', 'color': '#2ecc71'},
-    {'name': 'DevOps', 'description': 'Tarefas de infraestrutura', 'color': '#e74c3c'},
-    {'name': 'Bug', 'description': 'Correção de bugs', 'color': '#e67e22'},
-]
+def _build_users():
+    users = []
+    for name, email, password, role in (
+        ('João Silva', 'joao@email.com', '1234', 'admin'),
+        ('Maria Santos', 'maria@email.com', 'abcd', 'user'),
+        ('Pedro Oliveira', 'pedro@email.com', 'pass', 'manager'),
+    ):
+        user = User(name=name, email=email, role=role)
+        user.set_password(password)
+        users.append(user)
+    return users
 
-# user/category referenciam os registros acima pelo e-mail/nome; due_in_days relativo a agora
-TASKS = [
-    {'title': 'Implementar autenticação JWT', 'description': 'Adicionar autenticação real com JWT', 'status': 'pending', 'priority': 1, 'user': 'joao@email.com', 'category': 'Backend', 'due_in_days': -3},
-    {'title': 'Criar tela de login', 'description': 'Tela de login responsiva', 'status': 'in_progress', 'priority': 2, 'user': 'maria@email.com', 'category': 'Frontend', 'due_in_days': 5},
-    {'title': 'Configurar CI/CD', 'description': 'Pipeline com GitHub Actions', 'status': 'done', 'priority': 2, 'user': 'pedro@email.com', 'category': 'DevOps', 'tags': 'devops,ci,github'},
-    {'title': 'Corrigir bug no filtro de busca', 'description': 'Filtro não funciona com caracteres especiais', 'status': 'pending', 'priority': 1, 'user': 'joao@email.com', 'category': 'Bug', 'due_in_days': -1},
-    {'title': 'Adicionar paginação na API', 'description': 'Endpoints retornam todos os registros', 'status': 'pending', 'priority': 3, 'user': 'joao@email.com', 'category': 'Backend', 'due_in_days': 10},
-    {'title': 'Escrever testes unitários', 'description': 'Cobertura mínima de 80%', 'status': 'pending', 'priority': 2, 'user': 'maria@email.com', 'category': 'Backend'},
-    {'title': 'Documentar API com Swagger', 'description': 'Gerar documentação automática', 'status': 'cancelled', 'priority': 4, 'user': 'pedro@email.com', 'category': 'Backend'},
-    {'title': 'Refatorar models', 'description': 'Melhorar organização dos models', 'status': 'in_progress', 'priority': 3, 'user': 'maria@email.com', 'category': 'Backend', 'tags': 'refactor,tech-debt'},
-    {'title': 'Configurar monitoramento', 'description': 'Prometheus + Grafana', 'status': 'pending', 'priority': 4, 'user': 'pedro@email.com', 'category': 'DevOps', 'due_in_days': 20},
-    {'title': 'Melhorar validações de input', 'description': 'Usar marshmallow ou pydantic', 'status': 'pending', 'priority': 3, 'user': 'joao@email.com', 'category': 'Backend', 'tags': 'improvement,validation'},
-]
+
+def _build_categories():
+    return [
+        Category(name='Backend', description='Tarefas de backend', color='#3498db'),
+        Category(name='Frontend', description='Tarefas de frontend', color='#2ecc71'),
+        Category(name='DevOps', description='Tarefas de infraestrutura', color='#e74c3c'),
+        Category(name='Bug', description='Correção de bugs', color='#e67e22'),
+    ]
+
+
+def _build_tasks(users, categories):
+    joao, maria, pedro = users
+    backend, frontend, devops, bug = categories
+    now = utc_now()
+    tasks_data = [
+        {'title': 'Implementar autenticação JWT', 'description': 'Adicionar autenticação real com JWT', 'status': 'pending', 'priority': 1, 'user': joao, 'category': backend, 'due_date': now - timedelta(days=3)},
+        {'title': 'Criar tela de login', 'description': 'Tela de login responsiva', 'status': 'in_progress', 'priority': 2, 'user': maria, 'category': frontend, 'due_date': now + timedelta(days=5)},
+        {'title': 'Configurar CI/CD', 'description': 'Pipeline com GitHub Actions', 'status': 'done', 'priority': 2, 'user': pedro, 'category': devops, 'tags': 'devops,ci,github'},
+        {'title': 'Corrigir bug no filtro de busca', 'description': 'Filtro não funciona com caracteres especiais', 'status': 'pending', 'priority': 1, 'user': joao, 'category': bug, 'due_date': now - timedelta(days=1)},
+        {'title': 'Adicionar paginação na API', 'description': 'Endpoints retornam todos os registros', 'status': 'pending', 'priority': 3, 'user': joao, 'category': backend, 'due_date': now + timedelta(days=10)},
+        {'title': 'Escrever testes unitários', 'description': 'Cobertura mínima de 80%', 'status': 'pending', 'priority': 2, 'user': maria, 'category': backend},
+        {'title': 'Documentar API com Swagger', 'description': 'Gerar documentação automática', 'status': 'cancelled', 'priority': 4, 'user': pedro, 'category': backend},
+        {'title': 'Refatorar models', 'description': 'Melhorar organização dos models', 'status': 'in_progress', 'priority': 3, 'user': maria, 'category': backend, 'tags': 'refactor,tech-debt'},
+        {'title': 'Configurar monitoramento', 'description': 'Prometheus + Grafana', 'status': 'pending', 'priority': 4, 'user': pedro, 'category': devops, 'due_date': now + timedelta(days=20)},
+        {'title': 'Melhorar validações de input', 'description': 'Usar marshmallow ou pydantic', 'status': 'pending', 'priority': 3, 'user': joao, 'category': backend, 'tags': 'improvement,validation'},
+    ]
+    return [
+        Task(title=data['title'], description=data['description'], status=data['status'],
+             priority=data['priority'], user_id=data['user'].id, category_id=data['category'].id,
+             due_date=data.get('due_date'), tags=data.get('tags'))
+        for data in tasks_data
+    ]
 
 
 def seed_data():
     with app.app_context():
-        for model in (Task, User, Category):
-            db.session.execute(db.delete(model))
-        db.session.commit()
+        try:
+            Task.delete_all()
+            User.delete_all()
+            Category.delete_all()
 
-        users_by_email = {}
-        for spec in USERS:
-            user = User(name=spec['name'], email=spec['email'], role=spec['role'])
-            user.set_password(spec['password'])
-            db.session.add(user)
-            users_by_email[spec['email']] = user
+            users = _build_users()
+            categories = _build_categories()
+            db.session.add_all(users + categories)
+            db.session.flush()  # gera os ids sem confirmar a transação
 
-        categories_by_name = {}
-        for spec in CATEGORIES:
-            category = Category(**spec)
-            db.session.add(category)
-            categories_by_name[spec['name']] = category
-        db.session.flush()
-
-        now = utc_now()
-        for spec in TASKS:
-            task = Task(
-                title=spec['title'],
-                description=spec['description'],
-                status=spec['status'],
-                priority=spec['priority'],
-                user_id=users_by_email[spec['user']].id,
-                category_id=categories_by_name[spec['category']].id,
-                tags=spec.get('tags'),
-            )
-            if 'due_in_days' in spec:
-                task.due_date = now + timedelta(days=spec['due_in_days'])
-            db.session.add(task)
-        db.session.commit()
+            db.session.add_all(_build_tasks(users, categories))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
 
         print("Seed concluído com sucesso!")
-        print(f"  {User.count()} usuários")
-        print(f"  {Category.count()} categorias")
-        print(f"  {Task.count()} tasks")
+        print(f"  {User.count_all()} usuários")
+        print(f"  {Category.count_all()} categorias")
+        print(f"  {Task.count_all()} tasks")
 
 
 if __name__ == '__main__':

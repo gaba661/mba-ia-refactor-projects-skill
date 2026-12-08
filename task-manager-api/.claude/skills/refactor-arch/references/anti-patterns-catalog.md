@@ -29,6 +29,7 @@ How to use: for each entry, run the **signals** (grep patterns are regex hints, 
 | AP-17 | LOW | Poor naming | T-12 |
 | AP-18 | LOW | print / console.log used as logging | T-12 |
 | AP-19 | LOW | Dead code / unused imports and dependencies | T-12 |
+| AP-20 | HIGH | Missing or fake authentication / authorization | T-13 |
 
 ---
 
@@ -58,9 +59,21 @@ How to use: for each entry, run the **signals** (grep patterns are regex hints, 
 - **Downgrade to HIGH**: the file is large but serves one domain and one layer.
 
 ## AP-05 — Dangerous endpoint without protection · CRITICAL
-- **Signals (CRITICAL — protect with T-13 in Phase 3)**: a route that executes SQL/code/commands received in the request, or wipes/resets the whole database or a whole table, with no identity check. Typical paths contain `query`, `exec`, `eval`, `reset`, `truncate`, `debug`.
-- **Signals (HIGH — report, defer in Phase 3)**: admin/financial read endpoints or single-resource deletes reachable without authentication. They are part of the normal API contract; protecting them requires an authentication design, so they are reported together with the missing-authentication finding below.
-- **Note**: missing or fake authentication across the whole API (no route checks identity, tokens are never verified, clients choose their own role) is reported once under this entry with severity **HIGH** and the title "Missing authentication/authorization". It is usually **deferred** in Phase 3, because adding auth to every route changes the contract.
+- **Signals**: a route that executes SQL/code/commands received in the request, or wipes/resets the whole database or a whole table, with no identity check. Typical paths contain `query`, `exec`, `eval`, `reset`, `truncate`, `debug`.
+- **Fix in Phase 3**: T-13 with the **admin** role; a raw-SQL endpoint is additionally limited to read-only statements. Never deferred.
+- Ordinary admin/financial/report endpoints, user listings and deletes that are open to anonymous callers are **not** this entry: report them under AP-20.
+
+## AP-20 — Missing or fake authentication / authorization · HIGH
+- **Signals**:
+  - no route checks identity (no guard, decorator or middleware reads a token or session);
+  - login returns a constant or guessable "token" (`'fake-jwt-token-' + id`), or returns only the user's data with nothing to authenticate later requests;
+  - tokens are issued but never verified on any route;
+  - clients choose their own role or privilege (`role = data.get('role')` in sign-up/update without an admin check);
+  - user listings, other users' data (orders, tasks, profile), financial/admin reports, catalog writes or account deletes reachable without authentication;
+  - ownership never checked (any caller reads or edits any user's resources by changing the id).
+- **Escalate to CRITICAL**: anonymous callers can read other users' personal or financial data, delete accounts, or grant themselves an admin role.
+- **How to report**: one finding. `File:` the login handler (or the route table, if there is no login); `Also at:` every sensitive route left open. Recommendation: T-13, with the access level you propose for each route.
+- **Never deferred.** Authentication is a security fix allowed by `mvc-guidelines.md` §5: Phase 3 implements T-13 on every route outside the public set.
 
 ## AP-06 — Business logic in the wrong layer · HIGH
 - **Signals**:

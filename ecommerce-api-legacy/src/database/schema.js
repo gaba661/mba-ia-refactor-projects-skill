@@ -1,27 +1,29 @@
-const { run, inTransaction } = require('./connection');
 const { hashPassword } = require('../utils/password');
-const { PaymentStatus } = require('../utils/constants');
+const { PaymentStatus, COURSE_ACTIVE } = require('../utils/constants');
 
-const TABLES = [
-    'CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, pass TEXT)',
-    'CREATE TABLE courses (id INTEGER PRIMARY KEY, title TEXT, price REAL, active INTEGER)',
-    'CREATE TABLE enrollments (id INTEGER PRIMARY KEY, user_id INTEGER, course_id INTEGER)',
-    'CREATE TABLE payments (id INTEGER PRIMARY KEY, enrollment_id INTEGER, amount REAL, status TEXT)',
-    'CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, action TEXT, created_at DATETIME)',
-];
+async function createSchema(db) {
+    await db.run('CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT, pass TEXT)');
+    await db.run('CREATE TABLE IF NOT EXISTS courses (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, price REAL, active INTEGER)');
+    await db.run('CREATE TABLE IF NOT EXISTS enrollments (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, course_id INTEGER)');
+    await db.run('CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, enrollment_id INTEGER, amount REAL, status TEXT)');
+    await db.run('CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, created_at DATETIME)');
+}
 
-async function initSchema(db) {
-    await inTransaction(db, async () => {
-        for (const sql of TABLES) await run(db, sql);
+async function seed(db) {
+    const existing = await db.get('SELECT COUNT(*) AS total FROM users');
+    if (existing.total > 0) return;
 
-        await run(db, 'INSERT INTO users (name, email, pass) VALUES (?, ?, ?)',
-            ['Leonan', 'leonan@fullcycle.com.br', hashPassword('123')]);
-        await run(db, 'INSERT INTO courses (title, price, active) VALUES (?, ?, 1), (?, ?, 1)',
-            ['Clean Architecture', 997.0, 'Docker', 497.0]);
-        await run(db, 'INSERT INTO enrollments (user_id, course_id) VALUES (1, 1)');
-        await run(db, 'INSERT INTO payments (enrollment_id, amount, status) VALUES (1, ?, ?)',
-            [997.0, PaymentStatus.PAID]);
+    await db.inTransaction(async () => {
+        await db.run('INSERT INTO users (name, email, pass) VALUES (?, ?, ?)', ['Leonan', 'leonan@fullcycle.com.br', hashPassword('123')]);
+        await db.run('INSERT INTO courses (title, price, active) VALUES (?, ?, ?), (?, ?, ?)', ['Clean Architecture', 997.0, COURSE_ACTIVE, 'Docker', 497.0, COURSE_ACTIVE]);
+        await db.run('INSERT INTO enrollments (user_id, course_id) VALUES (?, ?)', [1, 1]);
+        await db.run('INSERT INTO payments (enrollment_id, amount, status) VALUES (?, ?, ?)', [1, 997.0, PaymentStatus.PAID]);
     });
 }
 
-module.exports = { initSchema };
+async function initDatabase(db) {
+    await createSchema(db);
+    await seed(db);
+}
+
+module.exports = { initDatabase };

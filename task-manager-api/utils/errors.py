@@ -1,5 +1,7 @@
+"""Erros de domínio mapeados para status HTTP pelo error handler central."""
+
+
 class AppError(Exception):
-    """Erro de domínio convertido em JSON {'error': message} pelo error handler."""
     status = 400
 
     def __init__(self, message, status=None):

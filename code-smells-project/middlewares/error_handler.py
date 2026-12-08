@@ -1,4 +1,4 @@
-"""Tratamento central de erros: erros de domínio viram JSON; o resto vira 500 genérico."""
+"""Tratamento central de erros: erros de domínio viram 4xx, o resto vira 500 genérico."""
 import logging
 
 from flask import jsonify
@@ -11,14 +11,13 @@ logger = logging.getLogger(__name__)
 
 def register_error_handlers(app):
     @app.errorhandler(AppError)
-    def erro_de_dominio(erro):
+    def tratar_erro_de_dominio(erro):
         corpo = {"erro": erro.mensagem}
-        if erro.com_sucesso:
-            corpo["sucesso"] = False
+        corpo.update(erro.extra)
         return jsonify(corpo), erro.status
 
     @app.errorhandler(Exception)
-    def erro_inesperado(erro):
+    def tratar_erro_inesperado(erro):
         if isinstance(erro, HTTPException):
             return erro
         logger.exception("Erro não tratado")
